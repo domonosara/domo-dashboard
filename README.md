@@ -19,3 +19,6 @@ Config is in `wrangler.jsonc` (D1 binding, crons). Secrets and plain-text variab
 ## Bindings (set in Cloudflare, not in code)
 D1 `DB`; plain text `DOMO_HOTEL_ID`, `NIDO_HOTEL_ID`, `USERS`; secrets `DOMO_THINK_KEY`, `NIDO_THINK_KEY`, `GOOGLE_SA_KEY`, `ANTHROPIC_API_KEY`. Compatibility date 2026-11-01.
 
+
+## Notes
+- Cloudflare cron day-of-week numbers run 1 = Sunday … 7 = Saturday, so `0 4 * * 2` fires Monday 04:00 UTC (Sunday 10 PM Costa Rica).
