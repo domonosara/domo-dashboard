@@ -1,0 +1,15 @@
+// Cloudflare Worker "domo-dashboard". Pushing to main deploys it (Workers Builds).
+// Secrets (DOMO_THINK_KEY, NIDO_THINK_KEY, GOOGLE_SA_KEY, ANTHROPIC_API_KEY) and the plain-text
+// variables (DOMO_HOTEL_ID, NIDO_HOTEL_ID, USERS) live in Cloudflare only; keep_vars keeps them.
+{
+  "name": "domo-dashboard",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "keep_vars": true,
+  "d1_databases": [
+    { "binding": "DB", "database_name": "domo-dashboard", "database_id": "560b03d6-6988-4aec-9a7b-107477d15fe3" }
+  ],
+  "triggers": { "crons": ["*/10 * * * *", "0 4 * * 2"] },
+  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }]
+}
