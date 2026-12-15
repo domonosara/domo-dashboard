@@ -4,7 +4,7 @@ import PAGE from './dashboard.html';
 
 const PROPS = {
   domo: { name: 'Domo', hotelVar: 'DOMO_HOTEL_ID', keyVar: 'DOMO_THINK_KEY', start: '2024-12', capacity: 13,
-          exclude: /^(room 14|retreat buyout|hold)$/i, barRateType: '36602' },
+          exclude: /^(room 14|retreat buyout|hold)$/i, barRateType: '36602', directRateType: '46171' },
   nido: { name: 'Nido', hotelVar: 'NIDO_HOTEL_ID', keyVar: 'NIDO_THINK_KEY', start: '2026-11', capacity: 13,
           exclude: /hold|buyout/i, barRateType: null },
 };
@@ -352,7 +352,7 @@ async function coralViews(env, p, t, ly) {
   const cl = await q(`SELECT ym, ch, SUM(amt) rev FROM items WHERE prop=? AND ym BETWEEN ? AND ? AND COALESCE(NULLIF(li_created,''),res_created)<=? GROUP BY ym, ch`, p, addMonths(cur, -12), addMonths(cur, -7), ly);
   const chanMonth = {}; const put = (ym, ch, rev, k) => { const o = chanMonth[ym] || (chanMonth[ym] = { now: {}, stly: {} }); const g = CH_GROUP(ch); o[k][g] = (o[k][g] || 0) + rev; };
   cn.forEach(r => put(r.ym, r.ch, r.rev, 'now')); cl.forEach(r => put(addMonths(r.ym, 12), r.ch, r.rev, 'stly'));
-  return { pickup, nightsLy, windows, chanMonth, compset: await compsetData(db, p) };
+  return { pickup, nightsLy, windows, chanMonth, compset: await compsetData(db, p, env) };
 }
 const median = a => { const s = a.filter(x => x != null).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 function compStats(rs) {
@@ -363,7 +363,37 @@ function compStats(rs) {
     const med = median(comp.filter(r => !r.soldout).map(r => r.price)); if (own && own.price && med) { diffs.push(own.price / med - 1); n++; if (own.price < med) below++; } }
   return { nights: n, below, avgVsMedian: diffs.length ? Math.round(diffs.reduce((a, b) => a + b, 0) / diffs.length * 100) : null, soldOutShare: cells ? Math.round(sold / cells * 100) : null };
 }
-async function compsetData(db, p) {
+// Domo Direct: lowest Think BAR room type per arrival date, nightly average over the comp set's length of stay (latest rate snapshot, ~90 days).
+async function directRates(env, db, p, los) {
+  const a = await db.prepare('SELECT MAX(asof) a FROM rates WHERE prop=?').bind(p).first(); if (!a || !a.a) return null;
+  // lowest public direct rate: a rate type derived from BAR by a percent (e.g. The Nosara Escape, BAR -10%), read from Think once a day
+  let mod = null; const dk = 'directrate:' + p; const dc = await kvGet(db, dk);
+  if (dc && dc.updated.slice(0, 10) === today()) { try { mod = JSON.parse(dc.v); } catch (e) {} }
+  else if (PROPS[p].directRateType) {
+    try { const j = await think(env, p, '/rate_types'); const x = (j.content || j).find(t => String(t.id) === PROPS[p].directRateType);
+      mod = x && !x.inactive && x.type === 'DERIVED' && String(x.parentRateTypeId) === PROPS[p].barRateType && x.rateModifierType === 'PERCENT' ? { name: x.name, pct: +x.rateModifierAmount, rooms: x.roomTypeIds || [] } : { none: true };
+    } catch (e) { mod = { none: true, error: e.message.slice(0, 100) }; }
+    await kvSet(db, dk, JSON.stringify(mod));
+  }
+  const use = mod && !mod.none && mod.pct < 0 ? mod : null;
+  const rows = (await db.prepare('SELECT d, rt, price FROM rates WHERE prop=? AND asof=?').bind(p, a.a).all()).results;
+  let names = {}; try { const k = await kvGet(db, 'rooms:' + p); names = JSON.parse(k.v).typeNames || {}; } catch (e) {}
+  const P = {}; rows.forEach(r => { (P[r.rt] || (P[r.rt] = {}))[r.d] = r.price; });
+  const out = [];
+  for (const d of [...new Set(rows.map(r => r.d))].sort()) {
+    let best = null;
+    for (const rt in P) {
+      const n = []; for (let i = 0; i < los; i++) n.push(P[rt][addDays(d, i)]);
+      if (n.some(v => v == null || !(v > 0))) continue;
+      const f = use && (!use.rooms.length || use.rooms.includes(rt)) ? 1 + use.pct / 100 : 1;
+      const avg = n.reduce((s, v) => s + v, 0) / los * f;
+      if (!best || avg < best.price) best = { d, price: Math.round(avg * 100) / 100, room: names[rt] || String(rt), rate: f < 1 ? use.name : 'Best Available Rate' };
+    }
+    if (best) out.push(best);
+  }
+  return { asof: a.a, los, rows: out, rate: use ? `${use.name} (BAR ${use.pct}%)` : 'Best Available Rate' };
+}
+async function compsetData(db, p, env) {
   const metas = (await db.prepare('SELECT asof, source, file, by, at, stats FROM compset_meta WHERE prop=? ORDER BY asof DESC LIMIT 26').bind(p).all()).results;
   if (!metas.length) return null;
   const latest = metas[0];
@@ -371,7 +401,9 @@ async function compsetData(db, p) {
   const demand = (await db.prepare('SELECT region, d, demand, prev FROM demand WHERE prop=? AND asof=? ORDER BY region, d').bind(p, latest.asof).all()).results;
   const history = metas.map(m => ({ asof: m.asof, source: m.source, ...JSON.parse(m.stats || '{}') }));
   delete latest.stats;
-  return { latest, rows, demand, history };
+  const lm = String(latest.source || '').match(/(\d+)\s*nights?/i); const los = lm ? Math.max(1, Math.min(14, +lm[1])) : 1;
+  let direct = null; try { direct = await directRates(env, db, p, los); } catch (e) { direct = { error: e.message }; }
+  return { latest, rows, demand, history, direct };
 }
 
 // ---------- metrics for the dashboard ----------
