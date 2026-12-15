@@ -181,11 +181,16 @@ function compCard(D){const CS=(D.coral||{}).compset;
  const med=ds.map(d=>{const v=CS.rows.filter(r=>r.d===d&&r.hotel!=='Domo'&&!r.soldout&&r.price).map(r=>r.price).sort((a,b)=>a-b);if(!v.length)return null;const m=v.length>>1;return v.length%2?v[m]:(v[m-1]+v[m])/2});
  const own=ds.map(d=>(g['Domo|'+d]||{}).price||null);const so=ds.map(d=>CS.rows.filter(r=>r.d===d&&r.hotel!=='Domo'&&r.soldout).length);
  const H=CS.history[0]||{};
+ const DR=(CS.direct&&CS.direct.rows)||[],dg={};DR.forEach(r=>dg[r.d]=r);
+ const dirCell=d=>{const r=dg[d],o=(g['Domo|'+d]||{}).price;if(!r)return'<td class="na">—</td>';const bad=o&&r.price>o+0.5;return`<td class="${bad?'dn':''}" title="${r.room} · ${r.rate||''}">${fmt$(r.price)}</td>`};
+ const both=allD.filter(d=>dg[d]&&(g['Domo|'+d]||{}).price),dirBad=both.filter(d=>dg[d].price>g['Domo|'+d].price+0.5);
+ const dirRow=DR.length?`<tr><td>${D.name} Direct <span class="note">lowest room</span></td>${ds.map(dirCell).join('')}</tr><tr><td>Expedia vs Direct</td>${ds.map(d=>{const r=dg[d],o=(g['Domo|'+d]||{}).price;return`<td>${r&&o?dl(pct(o,r.price)):'—'}</td>`}).join('')}</tr>`:'';
+ const dirLine=DR.length?`<p>${both.length?(dirBad.length?`<b class="dn">Expedia is cheaper than direct on ${dirBad.length} of ${both.length} nights</b> (${dirBad.slice(0,8).map(WD).join(', ')}${dirBad.length>8?'…':''})`:`<b class="up">Direct is the same or cheaper than Expedia on all ${both.length} nights</b> with both prices`):'No nights with both an Expedia and a direct price yet'}. Direct = lowest room type on ${CS.direct.rate||'Best Available Rate'} in Think, ${CS.direct.los}-night average, before tax (rates as of ${CS.direct.asof}). Hover a direct price for the room.</p>`:'';
  let h=`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Competitive set</h2><div>${up}</div></div>
  <p class="sub">${CS.latest.source||'Comp-set rates'} · from the report of ${CS.latest.asof} (uploaded by ${CS.latest.by}). Prices as shown to guests on that site. Grid shows the next 3 weeks; the monthly table covers every night in the report.</p>
- <p><b>${H.below} of ${H.nights}</b> nights ${D.name} is priced below the comp-set median · on average <b>${H.avgVsMedian>0?'+':''}${H.avgVsMedian}%</b> vs median · ${H.soldOutShare}% of competitor-nights sold out.</p>
+ <p><b>${H.below} of ${H.nights}</b> nights ${D.name} is priced below the comp-set median · on average <b>${H.avgVsMedian>0?'+':''}${H.avgVsMedian}%</b> vs median · ${H.soldOutShare}% of competitor-nights sold out.</p>${dirLine}
  <div class="tw"><table><thead><tr><th>Hotel</th>${ds.map(d=>`<th>${WD(d)}</th>`).join('')}</tr></thead><tbody>
- ${hs.map(hn=>`<tr class="${hn==='Domo'?'me':''}"><td>${hn}</td>${ds.map(d=>{const r=g[hn+'|'+d];return r?(r.soldout?'<td class="sold">sold out</td>':`<td>${fmt$(r.price)}</td>`):'<td class="na">—</td>'}).join('')}</tr>`).join('')}
+ ${hs.map(hn=>`<tr class="${hn==='Domo'?'me':''}"><td>${hn}</td>${ds.map(d=>{const r=g[hn+'|'+d];return r?(r.soldout?'<td class="sold">sold out</td>':`<td>${fmt$(r.price)}</td>`):'<td class="na">—</td>'}).join('')}</tr>${hn==='Domo'?dirRow:''}`).join('')}
  <tr><td><b>Median (available)</b></td>${med.map(v=>`<td><b>${fmt$(v)}</b></td>`).join('')}</tr>
  <tr><td>${D.name} vs median</td>${ds.map((d,i)=>`<td>${own[i]&&med[i]?dl(pct(own[i],med[i])):'—'}</td>`).join('')}</tr>
  <tr><td>Competitors sold out</td>${so.map(v=>`<td>${v}</td>`).join('')}</tr></tbody></table></div>`;
