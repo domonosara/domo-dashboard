@@ -61,6 +61,9 @@ async function ensureSchema(db) {
   await db.batch(SCHEMA.map(s => db.prepare(s)));
   const cols = (await db.prepare('PRAGMA table_info(items)').all()).results.map(c => c.name);
   if (!cols.includes('cat')) await db.prepare('ALTER TABLE items ADD COLUMN cat TEXT').run();
+  const rc = (await db.prepare('PRAGMA table_info(res)').all()).results.map(c => c.name);
+  if (!rc.includes('cust')) await db.prepare('ALTER TABLE res ADD COLUMN cust TEXT').run();
+  if (!rc.includes('paid')) await db.prepare('ALTER TABLE res ADD COLUMN paid REAL').run();
   schemaOk = true;
 }
 function catOf(name) { name = name || ''; if (/loft/i.test(name)) return 'Loft'; if (/corner/i.test(name)) return 'Corner'; if (/queen/i.test(name)) return 'Queen'; if (/king/i.test(name)) return 'King'; return name || 'Other'; }
@@ -634,17 +637,18 @@ function resRow(p, r) {
   const nights = bks.reduce((s, b) => s + (b.startDate && b.endDate ? Math.max(0, dayDiff(b.endDate, b.startDate)) : 0), 0);
   const ct = r.createdAt ? crDate(r.createdAt) : '';
   return [p, String(r.id), chan(r.channel), ct, arr, dep, nights, String(r.status || ''), r.canceledAt ? crDate(r.canceledAt) : null,
-    +r.subTotal || 0, r.originalSubtotal == null ? null : +r.originalSubtotal, +r.total || 0, r.originalTotal == null ? null : +r.originalTotal, r.confirmationId ? String(r.confirmationId) : null];
+    +r.subTotal || 0, r.originalSubtotal == null ? null : +r.originalSubtotal, +r.total || 0, r.originalTotal == null ? null : +r.originalTotal, r.confirmationId ? String(r.confirmationId) : null,
+    r.customerId ? String(r.customerId) : '', +r.paid || 0];
 }
 // Costa Rica calendar date of a timestamp (UTC-6)
 const crDate = s => new Date(Date.parse(s) - 6 * 3600e3).toISOString().slice(0, 10);
 async function storeRes(db, p, rows, a, b) {
-  if (!rows.length) return 0;
+  if (!rows.length) return 0; await ensureSchema(db);
   const key = r => r.slice(2).join('|');
   const have = new Map((await db.prepare('SELECT * FROM res WHERE prop=? AND created BETWEEN ? AND ?').bind(p, addDays(a, -1), addDays(b, 1)).all()).results
-    .map(r => [r.rid, [r.ch, r.created, r.arr, r.dep, r.nights, r.status, r.canceled, r.sub, r.osub, r.total, r.ototal, r.conf].join('|')]));
+    .map(r => [r.rid, [r.ch, r.created, r.arr, r.dep, r.nights, r.status, r.canceled, r.sub, r.osub, r.total, r.ototal, r.conf, r.cust, r.paid].join('|')]));
   const changed = rows.filter(r => have.get(r[1]) !== key(r)); const st = [];
-  for (let i = 0; i < changed.length; i += 7) { const c = changed.slice(i, i + 7); st.push(db.prepare('INSERT OR REPLACE INTO res VALUES ' + c.map(() => '(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').join(',')).bind(...c.flat())); }
+  for (let i = 0; i < changed.length; i += 6) { const c = changed.slice(i, i + 6); st.push(db.prepare('INSERT OR REPLACE INTO res(prop,rid,ch,created,arr,dep,nights,status,canceled,sub,osub,total,ototal,conf,cust,paid) VALUES ' + c.map(() => '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').join(',')).bind(...c.flat())); }
   if (st.length) await db.batch(st);
   return changed.length;
 }
@@ -662,7 +666,7 @@ async function thinkResLive(env, p, from, to) {
   }
   return out;
 }
-const RES_COLS = ['prop', 'rid', 'ch', 'created', 'arr', 'dep', 'nights', 'status', 'canceled', 'sub', 'osub', 'total', 'ototal', 'conf'];
+const RES_COLS = ['prop', 'rid', 'ch', 'created', 'arr', 'dep', 'nights', 'status', 'canceled', 'sub', 'osub', 'total', 'ototal', 'conf', 'cust', 'paid'];
 const resObj = r => Object.fromEntries(RES_COLS.map((k, i) => [k, r[i]]));
 
 // Match each ad-reported booking day to that channel's Think reservations created the same day (±1 day).
@@ -780,16 +784,23 @@ if(window.opener)for(const o of OK)try{window.opener.postMessage({type:'ads-brid
 // ---------- Cancellations (from res: reservation-level Think copy, no guest fields) ----------
 const isCanc = r => r.status === 'canceled' || r.status === 'cancelled' || !!r.canceled;
 // Phone reservation cancelled within 2 days with nothing charged = a price quote, not a real booking (Brian, Dec 14, 2026)
-const isQuote = r => r.ch === 'Phone' && isCanc(r) && !!r.canceled && !!r.created && dayDiff(r.canceled, r.created) <= 2 && !(+r.sub);
+// Updated Dec 16, 2026 after checking 25 in Think: a Phone reservation cancelled with no customer on it is a hold/quote.
+const isQuote = r => r.ch === 'Phone' && isCanc(r) && (r.cust === '' || (r.cust == null && !!r.canceled && !!r.created && dayDiff(r.canceled, r.created) <= 2 && !(+r.sub)));
 async function cancData(env, p, from, to) {
   const db = env.DB; await ensureSchema(db);
   const q = (sql, ...b) => db.prepare(sql).bind(...b).all().then(r => r.results);
   const C = await q('SELECT * FROM res WHERE prop=? AND canceled BETWEEN ? AND ? ORDER BY canceled DESC, created DESC', p, from, to);
   // value as booked, pre-tax: Think zeroes a cancelled reservation's subtotal, so use the original
   const val = r => isCanc(r) ? (r.osub != null ? +r.osub : (+r.ototal || 0) / 1.13) : (+r.sub || 0);
+  const madeIn = await q('SELECT * FROM res WHERE prop=? AND created BETWEEN ? AND ?', p, from, to);
+  // moved: the same customer has a live reservation made between this one's booking and 3 days after it was cancelled, arriving within 14 days of it
+  const custs = [...new Set(C.concat(madeIn).filter(r => isCanc(r) && r.cust).map(r => r.cust))]; const live = {};
+  for (let i = 0; i < custs.length; i += 90) { const c = custs.slice(i, i + 90);
+    for (const x of await q(`SELECT rid, cust, created, arr, status, canceled FROM res WHERE prop=? AND cust IN (${c.map(() => '?').join(',')})`, p, ...c)) if (!isCanc(x)) (live[x.cust] = live[x.cust] || []).push(x); }
+  const movedTo = r => { if (!isCanc(r) || !r.cust || !live[r.cust]) return null; const x = live[r.cust].find(x => x.rid !== r.rid && x.created && r.created && x.created >= r.created && dayDiff(x.created, r.canceled || r.created) <= 3 && x.arr && r.arr && Math.abs(dayDiff(x.arr, r.arr)) <= 14); return x ? x.rid : null; };
   const booked = {}; // reservations made in the range, per channel, and how many of them have been cancelled since
-  for (const r of await q('SELECT * FROM res WHERE prop=? AND created BETWEEN ? AND ?', p, from, to)) {
-    const ch = isQuote(r) ? 'Phone quote' : r.ch; const o = booked[ch] || (booked[ch] = { n: 0, v: 0, nc: 0, vc: 0 }); const v = val(r);
+  for (const r of madeIn) {
+    const ch = isQuote(r) ? 'Phone quote' : movedTo(r) ? 'Moved' : r.ch; const o = booked[ch] || (booked[ch] = { n: 0, v: 0, nc: 0, vc: 0 }); const v = val(r);
     o.n++; o.v += v; if (isCanc(r)) { o.nc++; o.vc += v; }
   }
   // which cancelled reservations were ad bookings (same matching the Ads tab uses)
@@ -810,7 +821,7 @@ async function cancData(env, p, from, to) {
     updated: [rq && rq.updated, man && man.updated].filter(Boolean).sort().slice(-1)[0] || null,
     rows: C.map(r => ({ rid: r.rid, conf: r.conf, ch: r.ch, created: r.created, canceled: r.canceled, arr: r.arr, dep: r.dep, nights: r.nights,
       value: Math.round(val(r) * 100) / 100, kept: Math.round((+r.sub || 0) * 100) / 100,
-      lead: r.arr ? dayDiff(r.arr, r.canceled) : null, held: r.created ? dayDiff(r.canceled, r.created) : null, ad: ad[r.rid] || null, quote: isQuote(r) })),
+      lead: r.arr ? dayDiff(r.arr, r.canceled) : null, held: r.created ? dayDiff(r.canceled, r.created) : null, ad: ad[r.rid] || null, quote: isQuote(r), moved: isQuote(r) ? null : movedTo(r), paid: r.paid ?? null })),
     booked,
   };
 }
