@@ -355,10 +355,10 @@ async function coralViews(env, p, t, ly) {
   return { pickup, nightsLy, windows, chanMonth, compset: await compsetData(db, p, env) };
 }
 const median = a => { const s = a.filter(x => x != null).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-function compStats(rs) {
+function compStats(rs, me = 'Domo') {
   const byD = {}; rs.forEach(r => { (byD[r.d] = byD[r.d] || []).push(r); });
   let diffs = [], below = 0, n = 0, sold = 0, cells = 0;
-  for (const d in byD) { const own = byD[d].find(r => r.hotel === 'Domo'); const comp = byD[d].filter(r => r.hotel !== 'Domo');
+  for (const d in byD) { const own = byD[d].find(r => r.hotel === me); const comp = byD[d].filter(r => r.hotel !== me);
     sold += comp.filter(r => r.soldout).length; cells += comp.length;
     const med = median(comp.filter(r => !r.soldout).map(r => r.price)); if (own && own.price && med) { diffs.push(own.price / med - 1); n++; if (own.price < med) below++; } }
   return { nights: n, below, avgVsMedian: diffs.length ? Math.round(diffs.reduce((a, b) => a + b, 0) / diffs.length * 100) : null, soldOutShare: cells ? Math.round(sold / cells * 100) : null };
@@ -978,7 +978,7 @@ export default {
         for (let i = 0; i < R.length; i += 15) { const c = R.slice(i, i + 15); st.push(db.prepare('INSERT OR REPLACE INTO compset VALUES ' + c.map(() => '(?,?,?,?,?,?)').join(',')).bind(...c.flat())); }
         const Dm = (b.demand || []).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.d)).map(r => [p, b.asof, String(r.region).slice(0, 80), r.d, +r.demand || null, +r.prev || null]);
         for (let i = 0; i < Dm.length; i += 15) { const c = Dm.slice(i, i + 15); st.push(db.prepare('INSERT OR REPLACE INTO demand VALUES ' + c.map(() => '(?,?,?,?,?,?)').join(',')).bind(...c.flat())); }
-        const stats = compStats(R.map(r => ({ d: r[2], hotel: r[3], price: r[4], soldout: r[5] })));
+        const stats = compStats(R.map(r => ({ d: r[2], hotel: r[3], price: r[4], soldout: r[5] })), PROPS[p].name);
         st.push(db.prepare('INSERT OR REPLACE INTO compset_meta VALUES(?,?,?,?,?,?,?)').bind(p, b.asof, String(b.source || '').slice(0, 160), String(b.file || '').slice(0, 160), user.email, new Date().toISOString(), JSON.stringify(stats)));
         await db.batch(st); await db.prepare("DELETE FROM kv WHERE k=?").bind('cache:' + p).run();
         return json({ ok: true, rows: R.length, demand: Dm.length });
