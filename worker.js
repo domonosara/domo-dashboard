@@ -414,7 +414,7 @@ async function buildData(env, p) {
   const db = env.DB; await ensureSchema(db);
   const t = today(), cur = ymOf(t), ly = addDays(t, -365);
   const q = (sql, ...b) => db.prepare(sql).bind(...b).all().then(r => r.results);
-  const [monthly, stly, pick, pickLy, daily, resv, chans, chansFut, snaps, rateDates, sync, rooms] = await Promise.all([
+  const [monthly, stly, pick, pickLy, daily, resv, chans, chansFut, snaps, rateDates, sync, rooms, chans7, chans7Ly] = await Promise.all([
     q(`SELECT ym, SUM(amt) rev, SUM(occ*q) rn, SUM(CASE WHEN occ=1 THEN amt ELSE 0 END) rr FROM items WHERE prop=? GROUP BY ym ORDER BY ym`, p),
     q(`SELECT ym, SUM(amt) rev, SUM(occ*q) rn, SUM(CASE WHEN occ=1 THEN amt ELSE 0 END) rr FROM items WHERE prop=? AND COALESCE(NULLIF(li_created,''),res_created)<=? GROUP BY ym`, p, ly),
     q(`SELECT ym, SUM(CASE WHEN res_created>? THEN amt ELSE 0 END) p7, SUM(CASE WHEN res_created>? THEN amt ELSE 0 END) p30, SUM(CASE WHEN res_created>? THEN occ*q ELSE 0 END) n7, SUM(CASE WHEN res_created>? THEN occ*q ELSE 0 END) n30 FROM items WHERE prop=? AND ym>=? GROUP BY ym`, addDays(t, -7), addDays(t, -30), addDays(t, -7), addDays(t, -30), p, cur),
@@ -427,6 +427,8 @@ async function buildData(env, p) {
     q(`SELECT DISTINCT asof FROM rates WHERE prop=? ORDER BY asof DESC LIMIT 60`, p),
     q(`SELECT ym, at, n FROM sync_log WHERE prop=? ORDER BY ym`, p),
     kvGet(db, 'rooms:' + p),
+    q(`SELECT ch, SUM(CASE WHEN occ=1 THEN amt ELSE 0 END) rr, COUNT(DISTINCT rid) res FROM items WHERE prop=? AND res_created>? GROUP BY ch`, p, addDays(t, -7)),
+    q(`SELECT ch, SUM(CASE WHEN occ=1 THEN amt ELSE 0 END) rr, COUNT(DISTINCT rid) res FROM items WHERE prop=? AND res_created>? AND res_created<=? GROUP BY ch`, p, addDays(ly, -7), ly),
   ]);
   const capacity = rooms ? JSON.parse(rooms.v).capacity : PROPS[p].capacity;
 
@@ -455,7 +457,7 @@ async function buildData(env, p) {
   }
   return {
     prop: p, name: PROPS[p].name, today: t, ly, capacity, targets: TARGETS[p], commission: COMMISSION, netChannels: NET_CHANNELS,
-    monthly, stly, pick, pickLy, daily, chans, chansFut, snaps, rates,
+    monthly, stly, pick, pickLy, daily, chans, chansFut, chans7, chans7Ly, snaps, rates,
     lead: Object.values(lead).map(o => ({ year: o.year, season: o.season, res: o.res, rn: o.rn, avgLead: Math.round(o.w / o.rn), pct60: Math.round(o.b60 / o.rn * 100), pct7: Math.round(o.b7 / o.rn * 100), future: o.future })),
     leadCh: Object.fromEntries(Object.entries(leadCh).map(([c, o]) => [c, Math.round(o.w / o.rn)])),
     google: GOOGLE[p] ? JSON.parse((await kvGet(db, 'google:' + p))?.v || 'null') : null,
