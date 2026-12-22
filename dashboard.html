@@ -46,7 +46,7 @@ main{padding:12px}.card{padding:14px 12px}.kpis{grid-template-columns:repeat(2,m
 <body class="viz-root">
 <header><h1>Pace & marketing</h1>
 <div class="seg" id="propSeg"><button data-p="domo" class="on">Domo</button><button data-p="nido">Nido</button></div>
-<div class="seg" id="tabSeg"><button data-t="pace" class="on">Pace & marketing</button><button data-t="coral">Coral briefing</button><button data-t="gm">GM briefing</button><button data-t="ads" id="adsTabBtn" style="display:none">Ads</button><button data-t="canc">Cancellations</button></div>
+<div class="seg" id="tabSeg"><button data-t="pace" class="on">Pace & marketing</button><button data-t="coral" id="coralTabBtn" style="display:none">Coral briefing</button><button data-t="gm">GM briefing</button><button data-t="ads" id="adsTabBtn" style="display:none">Ads</button><button data-t="canc">Cancellations</button></div>
 <span class="sp"></span><div class="seg" id="langSeg" data-noi18n><button data-l="en" class="on">EN</button><button data-l="es">ES</button></div><span class="meta" id="meta"></span><button class="btn" id="refreshBtn" style="padding:4px 10px;font-size:12px">Refresh now</button><a class="meta" id="usersLink" href="/users" style="display:none">Users</a><a class="meta" href="/account">Change password</a><a class="meta" href="/logout">Sign out</a></header>
 <main id="main"><p class="note">Loading…</p></main><div id="tip"></div>
 <script>
@@ -63,7 +63,7 @@ document.addEventListener('mousemove',e=>{const t=e.target.closest('[data-tip]')
 $('#propSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;PROP=b.dataset.p;[...$('#propSeg').children].forEach(x=>x.classList.toggle('on',x===b));load()};
 let RW=innerWidth,RT;addEventListener('resize',()=>{clearTimeout(RT);RT=setTimeout(()=>{if(Math.abs(innerWidth-RW)>80&&TAB==='pace'){RW=innerWidth;render()}},300)});
 $('#tabSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;TAB=b.dataset.t;[...$('#tabSeg').children].forEach(x=>x.classList.toggle('on',x===b));render()};
-async function load(){$('#main').innerHTML='<p class="note">Loading…</p>';const r=await fetch('/api/data?prop='+PROP);if(r.status===401){location='/login';return}DATA=await r.json();$('#adsTabBtn').style.display='';if(DATA.role==='admin'){$('#usersLink').style.display=''}
+async function load(){$('#main').innerHTML='<p class="note">Loading…</p>';const r=await fetch('/api/data?prop='+PROP);if(r.status===401){location='/login';return}DATA=await r.json();$('#adsTabBtn').style.display='';$('#coralTabBtn').style.display=DATA.coralBrief?'':'none';if(DATA.role==='admin'){$('#usersLink').style.display=''}
  const b=await fetch('/api/briefings?prop='+PROP);DATA.briefs=await b.json();render()}
 function render(){if(!DATA)return;if(DATA.error){$('#main').innerHTML='<div class="card">Error: '+DATA.error+'</div>';return}
  const s=DATA.sync&&DATA.sync.last;$('#meta').textContent=s?('Updated '+new Date(s.at).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})+(s.ok?'':' · ERROR: '+s.error)+(s.backfilled===false?' · still loading history':'')+(s.kind==='manual'?' (next 6 months)':'')):'Not synced yet';
