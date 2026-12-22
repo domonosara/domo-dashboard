@@ -565,9 +565,6 @@ async function currentUser(req, env) {
 }
 // users live in D1; first run seeds them from the USERS var (brian@ = admin)
 const ADMINS = ['brian@domonosara.com'];
-// the Coral briefing is Brian's private meeting prep: only he gets it, whatever anyone else's role
-const CORAL_BRIEF_READERS = ['brian@domonosara.com'];
-const canReadCoral = user => CORAL_BRIEF_READERS.includes(user.email);
 async function seedUsers(env) {
   const db = env.DB; const n = await db.prepare('SELECT COUNT(*) c FROM users').first();
   if (n && n.c > 0) return;
@@ -920,14 +917,14 @@ export default {
         let d = null; const c = await kvGet(env.DB, 'cache:' + p).catch(() => null);
         if (c && c.v && Date.now() - Date.parse(c.updated) < 10 * 60e3) d = JSON.parse(c.v);
         if (!d) { d = await buildData(env, p); await kvSet(env.DB, 'cache:' + p, d).catch(() => {}); }
-        return json({ user: user.email, role: user.role, coralBrief: canReadCoral(user), ...d });
+        return json({ user: user.email, role: user.role, ...d });
       }
       if (url.pathname === '/api/briefings') {
         const g = async k => { const r = await kvGet(env.DB, `brief:${k}:${p}`); return r ? JSON.parse(r.v) : null; };
-        return json({ ...(canReadCoral(user) ? { coral: await g('coral') } : {}), gm: await g('gm') });
+        return json({ coral: await g('coral'), gm: await g('gm') });
       }
-      if (url.pathname === '/api/briefings/es') { const k = url.searchParams.get('kind'); if (!['coral', 'gm'].includes(k)) return json({ error: 'bad kind' }, 400); if (k === 'coral' && !canReadCoral(user)) return json({ error: 'not allowed' }, 403); try { return json(await translateBrief(env, k, p)); } catch (e) { return json({ error: String(e.message || e) }, 500); } }
-      if (url.pathname === '/api/briefings/regenerate' && req.method === 'POST') return json(await makeBriefings(env, p, canReadCoral(user) ? ['coral', 'gm'] : ['gm']));
+      if (url.pathname === '/api/briefings/es') { const k = url.searchParams.get('kind'); if (!['coral', 'gm'].includes(k)) return json({ error: 'bad kind' }, 400); try { return json(await translateBrief(env, k, p)); } catch (e) { return json({ error: String(e.message || e) }, 500); } }
+      if (url.pathname === '/api/briefings/regenerate' && req.method === 'POST') return json(await makeBriefings(env, p));
       if (url.pathname === '/api/refresh' && req.method === 'POST') {
         const last = await kvGet(env.DB, 'manual:' + p);
         if (last && Date.now() - Date.parse(last.updated) < 5 * 60e3) return json({ error: 'Refreshed less than 5 minutes ago — try again shortly.' }, 429);
