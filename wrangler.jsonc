@@ -10,6 +10,6 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "domo-dashboard", "database_id": "560b03d6-6988-4aec-9a7b-107477d15fe3" }
   ],
-  "triggers": { "crons": ["*/10 * * * *", "0 4 * * 2"] },
+  "triggers": { "crons": ["*/10 * * * *", "0 4 * * 3"] },
   "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }]
 }

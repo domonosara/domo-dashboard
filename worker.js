@@ -1029,7 +1029,7 @@ export default {
     return html(PAGE, 200, { 'cache-control': 'no-store' });
   },
   async scheduled(event, env, ctx) {
-    if (event.cron === '0 4 * * 2') {
+    if (event.cron === '0 4 * * 3') {
       ctx.waitUntil((async () => { for (const p of Object.keys(PROPS)) { if (!env[PROPS[p].keyVar]) continue; if (p === 'nido' && !(await env.DB.prepare("SELECT 1 FROM items WHERE prop='nido' LIMIT 1").first())) continue;
         try { await makeBriefings(env, p, p === 'domo' ? ['coral', 'gm'] : ['gm']); } catch (e) { await kvSet(env.DB, 'brieferr:' + p, e.message).catch(() => {}); } } })());
       return;
